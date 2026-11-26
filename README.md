@@ -4,6 +4,13 @@
 
 The Megapack and all its features are CowboyBingus's work (0BSD): https://github.com/CowboyBingus/VanillaPlusMegapack. This is a separate add-on by ALazyNoob. Bingus has stepped away from modding, so this keeps the pack working on 0.5.
 
+## Download
+From the [Releases page](https://github.com/alazynoob/megapack-05-patch/releases):
+- **No Megapack 0.2.1 yet?** Get `Megapack-0.2.1-HellForge-0.5-bundle.zip`, unzip it, add BOTH zips inside to HellForge.
+- **Already have the original 0.2.1?** Just add `megapack-05-patch-0.1.0.1.zip`.
+
+The bundle mirrors CowboyBingus's original Vanilla Plus Megapack 0.2.1 unchanged, because its original download is gone. It is licensed 0BSD, which allows redistribution, and all credit goes to CowboyBingus. DLL SHA-256: `420d881fd496acbc6fa630b9d8af6b3e8ee1bc2d5f2c9ee7fab0066892024e1b`.
+
 ## What it fixes
 On HellForge 0.5 these features fail with "Unsupported avatar resource" or "not an avatar entity", or silently do nothing:
 - Match Your Colors
