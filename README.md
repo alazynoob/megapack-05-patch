@@ -6,10 +6,11 @@ The Megapack and all its features are CowboyBingus's work (0BSD): https://github
 
 ## Download
 From the [Releases page](https://github.com/alazynoob/megapack-05-patch/releases):
-- **No Megapack 0.2.1 yet?** Get `Megapack-0.2.1-HellForge-0.5-bundle.zip`, unzip it, add BOTH zips inside to HellForge.
-- **Already have the original 0.2.1?** Just add `megapack-05-patch-0.1.0.1.zip`.
+- `megapack-05-patch-0.1.0.1.zip`: the patch.
+- `Vanilla-Plus-Megapack-0.2.1-original.zip`: CowboyBingus's original Megapack 0.2.1, mirrored unchanged because its original download is gone (only needed if you don't have 0.2.1). Licensed 0BSD, which allows redistribution; all credit to CowboyBingus.
+- `Vanilla-Plus-Megapack-0.2.1-original.zip.sha256`: its SHA-256.
 
-The bundle mirrors CowboyBingus's original Vanilla Plus Megapack 0.2.1 unchanged, because its original download is gone. It is licensed 0BSD, which allows redistribution, and all credit goes to CowboyBingus. DLL SHA-256: `420d881fd496acbc6fa630b9d8af6b3e8ee1bc2d5f2c9ee7fab0066892024e1b`.
+Install both zips in HellForge and switch both on.
 
 ## What it fixes
 On HellForge 0.5 these features fail with "Unsupported avatar resource" or "not an avatar entity", or silently do nothing:
