@@ -27,16 +27,18 @@ On HellForge 0.5 these features fail with "Unsupported avatar resource" or "not 
 ## Install
 1. Use the **original Vanilla Plus Megapack 0.2.1**. Remove any other version or patched copy, including our earlier 0.1.0.1 build: only one Megapack may be installed.
 2. Add `megapack-05-patch-0.1.0.1.zip` (below) in HellForge and switch it on. Keep the Megapack on.
-3. Optional check: `logs\sessions\<newest>\mod-alazynoob.megapack-05-patch.log` should say `patched 12 sites`.
+3. Reinforcement Beacons, Better Stratagem Bounce and Hellpod Steering Unlocked: the Megapack switches these off while HellForge's own Vanilla Plus is on. Switch HellForge's Vanilla Plus off if you want the Megapack's versions.
+4. Optional check: `logs\sessions\<newest>\mod-alazynoob.megapack-05-patch.log` should say `patched 12 sites`.
 
 ## Tested (HellForge 0.5, solo, original 0.2.1)
-Working: Match Your Colors (colors and settings), the MODS tab with all mods listed, Holster Your Shield, vaulting, shallow diving, Hover Pack steering, the F1 ship hotkey.
+Working: Match Your Colors (colors and settings), the MODS tab with all mods listed, Holster Your Shield, vaulting, shallow diving, Hover Pack steering, the F1 ship hotkey, Reinforcement Beacons (respawn at your death position, solo).
 
 ## Not tested yet
 - Co-op. Each player's game patches its own copy; players without this add-on can still join.
-- Reinforcement Beacons.
 
-## Known issue
-F5 and F8 clash with HellForge's own keys (F8 opens the editor). Rebind them in the Mod Bindings menu.
+## Known issues
+- Sticky Grenade Handles (Thermite handles) does not work on HellForge 0.5. This patch does not cover it yet; it is being looked into.
+- F5 and F8 clash with HellForge's own keys (F8 opens the editor). Rebind them in the Mod Bindings menu.
+- Other Megapack builds going around (0.1.1, 0.2.3 and others) are not CowboyBingus's and are not supported; with them this patch changes nothing.
 
 Source: `src/`. License: 0BSD (see LICENSE).
