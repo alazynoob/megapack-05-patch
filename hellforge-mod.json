@@ -2,8 +2,8 @@
   "format": 1,
   "id": "alazynoob.megapack-05-patch",
   "name": "Megapack 0.2.1 HellForge 0.5 Patch",
-  "version": "0.1.0.1",
-  "description": "Unofficial fix that lets CowboyBingus's Vanilla Plus Megapack 0.2.1 find your Helldiver on HellForge 0.5 again (Match Your Colors, Consistent Vaulting, Shallow Water Diving and the other parts that look it up). HellForge 0.5 moved the game's entity records; while the game starts, this mod changes the 12 places in the pack's loaded code that use the old location to the new one. Needs Vanilla Plus Megapack 0.2.1 exactly: with any other version, or when anything does not look exactly as expected, it changes nothing and says why in its log. It changes nothing else and does not touch the pack's files. Vanilla Plus Megapack is by CowboyBingus (0BSD). This patch: 0BSD (LICENSE); source in src/.",
+  "version": "0.1.0.2",
+  "description": "Unofficial fix that lets CowboyBingus's Vanilla Plus Megapack 0.2.1 find your Helldiver on HellForge 0.5 again (Match Your Colors, Consistent Vaulting, Shallow Water Diving and the other parts that look it up). HellForge 0.5 moved the game's entity records; while the game starts, this mod changes the 12 places in the pack's loaded code that use the old location to the new one. Also makes the handles of the G-123 Thermite and the G-109 Urchin sticky stun grenade stick like their heads (the pack's own Sticky Grenade Handles change does not reach them on this game version). Needs Vanilla Plus Megapack 0.2.1 exactly: with any other version, or when anything does not look exactly as expected, it changes nothing and says why in its log. It does not touch the pack's files. Vanilla Plus Megapack is by CowboyBingus (0BSD). This patch: 0BSD (LICENSE); source in src/.",
   "gameplay": true,
   "coop": "per-player",
   "code": { "dll": "megapack_05_patch.dll", "sdk": 20, "live": false }

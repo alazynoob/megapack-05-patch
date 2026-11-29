@@ -84,6 +84,7 @@ static atomic_int g_offset;          /* the offset written into the 12 sites */
 static atomic_int g_warnedReload;    /* each warning once a session */
 static atomic_int g_warnedOffset;
 static atomic_int g_warnedSites;
+static atomic_int g_pack021;         /* set by Patch once the loaded pack is 0.2.1 (check 2); read on the game thread */
 
 static uint8_t g_chunk[0x10000];     /* .text hashing buffer; used only by the GAME_LOADED callback, once */
 
@@ -241,6 +242,7 @@ static void Patch(HfMod* mod, HfEvent event, void* user)
         hf->log(mod, "not patched: the loaded Megapack is not 0.2.1: %s (check 2: build); nothing written", why);
         return;
     }
+    atomic_store(&g_pack021, 1); /* the sticky-handle part's gate (it does not touch the pack's image) */
     /* 3. The game's records instruction. */
     int64_t offset = 0;
     if (!ReadGameOffset(hf, &offset, &why))
@@ -323,6 +325,173 @@ static void CheckAtMission(HfMod* mod, const HfStateEvent* event, void* user)
         hf->log(mod, "WARNING: only %u of %u patched Megapack sites still hold the patch (something else changed them); not patched again", matching, SITE_COUNT);
 }
 
+/* ---- sticky grenade handles (0.1.0.2) --------------------------------------------------------------------------------
+ * The pack's "Sticky Grenade Handles" change does not reach the G-123 Thermite or the sticky stun grenade on this game
+ * version: their handle shape resolves to material 0 and bounces. Writing material index 26 (0x1A, the head's) into the
+ * low byte of the handle instance's tag (+0x58) and the handle capsule's tag (+0x28) makes it stick (LIVE 2026-11-28,
+ * .claude/digs/megapack-sticky-live-2026-11-28.md "Path for the mod"; guards ported from LLM scripts/stk_h2.lua).
+ * Why a direct write: the bytes live in the grenade's loaded physics resource (RW data, not code); no SDK field or
+ * definition reaches a physics shape's material. The resource is reloaded fresh whenever its package loads, so the write
+ * is re-applied (idempotently) at mission start, local player spawn and each Thermite / stun spawn. No polling.
+ * All of this runs in HF_ON_* listeners, so on the game thread only; no lock of ours is held anywhere. Per player: each
+ * machine changes its own loaded copy, nothing is shared. */
+#define PHYS_TYPE 0x5F7203C8F280DAB8ULL   /* resource type "physics" */
+#define VT_COMPOUND 0x14B0310u            /* exe-relative vtables, build 25480438 */
+#define VT_CAPSULE 0x14B26B0u
+#define VT_SPHERE 0x14B28C0u
+#define TAG_HANDLE 0x9A056E1Cu            /* the resource's shape record material tags */
+#define TAG_HEAD 0xC4692706u
+#define MATERIAL_STICKY 0x1Au
+#define BLOB_MAX 0x2000u
+
+typedef struct Grenade
+{
+    const char* label;
+    uint64_t name;      /* physics resource name (= entity id) */
+    uint32_t size;      /* resource size at data+0x10 */
+    uint32_t handle;    /* instance index of the handle (0 or 1) */
+    uint32_t headVt;    /* head shape vtable, exe-relative */
+    float headMin, headMax, handleMin, handleMax; /* radius windows */
+} Grenade;
+
+#define GRENADE_COUNT 2u
+static const Grenade kGrenades[GRENADE_COUNT] = {
+    {"Thermite", 0xC5C05FCB5747C799ULL, 0x1B9Cu, 1u, VT_CAPSULE, 0.048f, 0.050f, 0.0210f, 0.0218f},
+    {"sticky stun", 0x3FA94F58F596BC0BULL, 0x1BACu, 0u, VT_SPHERE, 0.0950f, 0.0970f, 0.0195f, 0.0205f},
+};
+
+/* Game thread only (every caller is an HF_ON_* listener): plain statics. */
+static uint32_t g_stickyWarned[GRENADE_COUNT];  /* bit per guard: logged once a session */
+static int g_stickyLogged[GRENADE_COUNT];       /* apply line logged this mission */
+static uint8_t g_blob[BLOB_MAX];
+
+static uint64_t U64At(const uint8_t* p) { uint64_t v; memcpy(&v, p, sizeof v); return v; }
+static float F32At(const uint8_t* p) { float v; memcpy(&v, p, sizeof v); return v; }
+
+/* Logs "guard" once a session for this grenade; returns 0 (nothing written). */
+static int StickyRefuse(HfMod* mod, uint32_t index, uint32_t bit, const char* guard)
+{
+    if ((g_stickyWarned[index] & (1u << bit)) == 0)
+    {
+        g_stickyWarned[index] |= 1u << bit;
+        HF_API(mod)->log(mod, "sticky handle: %s not changed: guard '%s' failed; nothing written (said once this session)",
+            kGrenades[index].label, guard);
+    }
+    return 0;
+}
+
+/* An absolute pointer read from the blob, as an offset inside [0, size - span], or UINT32_MAX. */
+static uint32_t InBlob(uintptr_t data, uint32_t size, uint64_t pointer, uint32_t span)
+{
+    if (pointer < data || span > size || pointer - data > (uint64_t)(size - span)) return UINT32_MAX;
+    return (uint32_t)(pointer - data);
+}
+
+static int StickyApplyOne(HfMod* mod, uint32_t index)
+{
+    const HfApi* hf = HF_API(mod);
+    const Grenade* g = &kGrenades[index];
+
+    HfFn_ResourceManagerGet get = hf_fn_ResourceManagerGet(mod);
+    if (get == NULL) return StickyRefuse(mod, index, 0, "ResourceManagerGet not mapped for this game build");
+    size_t exeSize = 0;
+    uintptr_t exe = hf->module_base("helldivers2.exe", &exeSize);
+    if (exe == 0 || exeSize < (size_t)VT_SPHERE + 8u) return StickyRefuse(mod, index, 1, "helldivers2.exe base");
+    HfEngineCore* ec = hf_global_EngineCore(mod);
+    void* manager = NULL;
+    if (ec == NULL || hf->read((uintptr_t)ec + offsetof(HfEngineCore, overrides), &manager, sizeof manager) != 0 || manager == NULL)
+        return StickyRefuse(mod, index, 2, "EngineCore +0x3F8 manager");
+
+    uint64_t type = PHYS_TYPE, name = g->name;
+    uintptr_t data = (uintptr_t)get(manager, &type, &name, NULL);
+    if (data == 0) return 0; /* not resident (grenade not in a loadout): normal, try at the next trigger */
+
+    /* Header, then the whole resource (its size pinned first). */
+    if (g->size > BLOB_MAX || hf->read(data, g_blob, 0x14u) != 0) return StickyRefuse(mod, index, 3, "resource header read");
+    if (U64At(g_blob) != PHYS_TYPE || U64At(g_blob + 8) != g->name) return StickyRefuse(mod, index, 4, "header type/name");
+    if (U32At(g_blob + 0x10) != g->size) return StickyRefuse(mod, index, 5, "resource size");
+    if (hf->read(data, g_blob, g->size) != 0) return StickyRefuse(mod, index, 3, "resource header read");
+    const uint32_t size = g->size;
+
+    /* Compound, in place at data+0x2B0. */
+    const uint32_t cmp = 0x2B0u;
+    if (U64At(g_blob + 0x230) != (uint64_t)data + cmp) return StickyRefuse(mod, index, 6, "compound pointer");
+    if (U64At(g_blob + cmp) != (uint64_t)exe + VT_COMPOUND) return StickyRefuse(mod, index, 7, "compound vtable");
+    if (U32At(g_blob + cmp + 0x2C) != (uint32_t)(g->name >> 32)) return StickyRefuse(mod, index, 8, "compound id");
+    uint32_t inst = InBlob(data, size, U64At(g_blob + cmp + 0x40), 0xE0u);
+    if (U32At(g_blob + cmp + 0x48) != 2u || inst == UINT32_MAX) return StickyRefuse(mod, index, 9, "instances");
+    const uint32_t handleInst = inst + 0x70u * g->handle;
+    const uint32_t headInst = inst + 0x70u * (1u - g->handle);
+    uint32_t headShape = InBlob(data, size, U64At(g_blob + headInst + 0x50), 0x30u);
+    uint32_t handleShape = InBlob(data, size, U64At(g_blob + handleInst + 0x50), 0x30u);
+    if (headShape == UINT32_MAX || handleShape == UINT32_MAX) return StickyRefuse(mod, index, 10, "child pointers outside the resource");
+
+    /* Shape records' material tags, in instance order: the handle is the 0x9A056E1C one. */
+    uint32_t tag0 = U32At(g_blob + 0xC4), tag1 = U32At(g_blob + 0x154);
+    uint32_t wantHandle = g->handle == 0 ? tag0 : tag1, wantHead = g->handle == 0 ? tag1 : tag0;
+    if (wantHandle != TAG_HANDLE || wantHead != TAG_HEAD) return StickyRefuse(mod, index, 11, "resource shape tags");
+    if (U64At(g_blob + headShape) != (uint64_t)exe + g->headVt || U64At(g_blob + handleShape) != (uint64_t)exe + VT_CAPSULE)
+        return StickyRefuse(mod, index, 12, "child vtables");
+    float rHead = F32At(g_blob + headShape + 0x20), rHandle = F32At(g_blob + handleShape + 0x20);
+    if (!(rHead > g->headMin && rHead < g->headMax) || !(rHandle > g->handleMin && rHandle < g->handleMax))
+        return StickyRefuse(mod, index, 13, "radii");
+    if (U32At(g_blob + headInst + 0x58) != 0xFFFF2F1Au || U32At(g_blob + headShape + 0x28) != 0x00002F1Au)
+        return StickyRefuse(mod, index, 14, "head tags");
+    uint32_t a = U32At(g_blob + handleInst + 0x58), b = U32At(g_blob + handleShape + 0x28);
+    if ((a & 0xFFFFFF00u) != 0xFFFF2F00u || (b & 0xFFFFFF00u) != 0x00002F00u || (a & 0xFFu) != (b & 0xFFu))
+        return StickyRefuse(mod, index, 15, "handle tag shape");
+    uint8_t now = (uint8_t)(a & 0xFFu);
+    if (now == MATERIAL_STICKY) return 1; /* already */
+    if (now != 0x00u && now != 0x42u) return StickyRefuse(mod, index, 16, "handle material not vanilla (0 or 66)");
+
+    /* Write both low bytes; on a refused second write, put the first back. */
+    const uintptr_t at1 = data + handleInst + 0x58u, at2 = data + handleShape + 0x28u;
+    const uint8_t sticky = MATERIAL_STICKY;
+    if (hf->write(at1, &sticky, 1) != 0) return StickyRefuse(mod, index, 17, "write refused");
+    if (hf->write(at2, &sticky, 1) != 0)
+    {
+        (void)hf->write(at1, &now, 1);
+        return StickyRefuse(mod, index, 17, "write refused");
+    }
+    uint8_t back1 = 0, back2 = 0;
+    if (hf->read(at1, &back1, 1) != 0 || hf->read(at2, &back2, 1) != 0 || back1 != sticky || back2 != sticky)
+        return StickyRefuse(mod, index, 18, "read-back");
+    if (!g_stickyLogged[index])
+    {
+        g_stickyLogged[index] = 1;
+        hf->log(mod, "sticky handle: %s handle -> material 26 (2 bytes, was %u)", g->label, (unsigned)now);
+    }
+    return 1;
+}
+
+static void StickyApplyAll(HfMod* mod)
+{
+    if (atomic_load(&g_pack021) != 1) return;
+    for (uint32_t i = 0; i < GRENADE_COUNT; i++) (void)StickyApplyOne(mod, i);
+}
+
+static void StickyOnMission(HfMod* mod, const HfStateEvent* event, void* user)
+{
+    (void)event;
+    (void)user;
+    for (uint32_t i = 0; i < GRENADE_COUNT; i++) g_stickyLogged[i] = 0;
+    StickyApplyAll(mod);
+}
+
+static void StickyOnPlayer(HfMod* mod, const HfPlayerEvent* event, void* user)
+{
+    (void)user;
+    if (event->local == 1) StickyApplyAll(mod);
+}
+
+static void StickyOnSpawn(HfMod* mod, const HfSpawnEvent* event, void* user)
+{
+    (void)user;
+    if (atomic_load(&g_pack021) != 1) return;
+    for (uint32_t i = 0; i < GRENADE_COUNT; i++)
+        if (event->resource == kGrenades[i].name) (void)StickyApplyOne(mod, i);
+}
+
 HF_MOD_EXPORT int hellforge_mod_init(const HfApi* hf, HfMod* mod)
 {
     if (hf->version < 20) return 1; /* the manifest asks for "sdk": 20 (HellForge 0.5) */
@@ -338,5 +507,8 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi* hf, HfMod* mod)
     }
     if (hf_on_mission_start(mod, CheckAtMission, NULL, 0) != 0)
         hf->log(mod, "could not listen for mission start; the per-mission offset check is off (the patch itself is unaffected)");
+    if (hf_on_mission_start(mod, StickyOnMission, NULL, 0) != 0 || hf_on_player_spawn(mod, StickyOnPlayer, NULL, 0) != 0
+        || hf_on_spawn(mod, StickyOnSpawn, NULL, 0) != 0)
+        hf->log(mod, "sticky handle: could not listen for every trigger; the handle fix may miss some loads");
     return 0;
 }
